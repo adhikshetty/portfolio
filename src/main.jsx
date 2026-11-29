@@ -23,11 +23,13 @@ import {
 } from "lucide-react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import Flip from "gsap/Flip";
+import Lenis from "lenis";
 import professionalPhoto from "../assets/professional-pic.jpeg";
 import heroPortrait from "../assets/hero-portrait.png";
 import "./styles.css";
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, Flip);
 
 const navItems = [
   ["Home", "home"],
@@ -189,6 +191,8 @@ function SectionHeading({ kicker, title, accent }) {
 
 function App() {
   const pageRef = useRef(null);
+  const portraitTriggerRef = useRef(null);
+  const [portraitOpen, setPortraitOpen] = useState(false);
   const [openSkills, setOpenSkills] = useState(0);
   const [openProject, setOpenProject] = useState(0);
   const [form, setForm] = useState({ name: "", email: "", message: "" });
@@ -197,28 +201,126 @@ function App() {
   const isFormComplete = form.name.trim() && form.email.trim() && form.message.trim();
 
   useEffect(() => {
-    const ctx = gsap.context(() => {
-      gsap.from(".hero-copy > *", {
-        y: 28,
-        opacity: 0,
-        duration: 0.75,
-        stagger: 0.09,
-        delay: 0.25,
-        ease: "power3.out",
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const finePointer = window.matchMedia("(pointer: fine)").matches;
+    let lenis;
+    let rafTicker;
+
+    if (!reduceMotion) {
+      lenis = new Lenis({
+        lerp: 0.075,
+        smoothWheel: true,
+        wheelMultiplier: 0.9,
       });
-      gsap.from(".topbar", { y: -25, opacity: 0, duration: 0.7, delay: 0.15, ease: "power3.out" });
-      gsap.from(".portrait-stage", { x: 45, opacity: 0, duration: 1, delay: 0.35, ease: "power3.out" });
-      gsap.utils.toArray(".reveal").forEach((element) => {
-        gsap.fromTo(element, { y: 35, opacity: 0 }, {
-          y: 0,
-          opacity: 1,
+      lenis.on("scroll", ScrollTrigger.update);
+      rafTicker = (time) => lenis.raf(time * 1000);
+      gsap.ticker.add(rafTicker);
+      gsap.ticker.lagSmoothing(0);
+    }
+
+    const ctx = gsap.context(() => {
+      if (!reduceMotion) {
+        gsap.from(".hero-copy > *", {
+          y: 28,
+          opacity: 0,
           duration: 0.75,
+          stagger: 0.09,
+          delay: 0.25,
           ease: "power3.out",
-          scrollTrigger: { trigger: element, start: "top 86%" },
+        });
+        gsap.from(".topbar", { y: -25, opacity: 0, duration: 0.7, delay: 0.15, ease: "power3.out" });
+        gsap.from(".portrait-stage", { x: 45, opacity: 0, duration: 1, delay: 0.35, ease: "power3.out" });
+
+        gsap.utils.toArray(".reveal").forEach((section) => {
+          gsap.fromTo(section.querySelectorAll(".section-heading, .personal-card, .about-visual, .accordion-item, .project-case, .info-card, .timeline article, .interest-grid article, .contact-grid"), {
+            y: 42,
+            opacity: 0,
+          }, {
+            y: 0,
+            opacity: 1,
+            duration: 0.82,
+            stagger: 0.075,
+            ease: "power3.out",
+            scrollTrigger: {
+              trigger: section,
+              start: "top 84%",
+              once: true,
+            },
+          });
+        });
+
+        gsap.to(".portrait-stage img", {
+          y: -7,
+          scale: 1.018,
+          duration: 3.2,
+          repeat: -1,
+          yoyo: true,
+          ease: "sine.inOut",
+        });
+      }
+    }, pageRef);
+
+    const pointerMove = (event) => {
+      if (!finePointer) return;
+      pageRef.current?.style.setProperty("--spotlight-x", `${event.clientX}px`);
+      pageRef.current?.style.setProperty("--spotlight-y", `${event.clientY}px`);
+
+      const hero = pageRef.current?.querySelector(".hero-panel");
+      if (!hero) return;
+      const rect = hero.getBoundingClientRect();
+      if (reduceMotion || rect.width === 0) return;
+      const x = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+      const y = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+      gsap.to(".portrait-stage", {
+        rotateY: x * 2.2,
+        rotateX: y * -1.8,
+        x: x * 3,
+        y: y * 2,
+        duration: 0.8,
+        ease: "power2.out",
+        overwrite: true,
+      });
+    };
+
+    const cardCleanup = [];
+    if (finePointer && !reduceMotion) {
+      pageRef.current?.querySelectorAll(".project-case, .info-card, .interest-grid article").forEach((card) => {
+        const move = (event) => {
+          const rect = card.getBoundingClientRect();
+          const x = (event.clientX - rect.left) / rect.width - 0.5;
+          const y = (event.clientY - rect.top) / rect.height - 0.5;
+          gsap.to(card, {
+            rotateY: x * 4,
+            rotateX: y * -4,
+            y: -4,
+            duration: 0.45,
+            ease: "power2.out",
+            overwrite: true,
+          });
+        };
+        const leave = () => gsap.to(card, { rotateX: 0, rotateY: 0, y: 0, duration: 0.6, ease: "power3.out" });
+        card.addEventListener("mousemove", move);
+        card.addEventListener("mouseleave", leave);
+        cardCleanup.push(() => {
+          card.removeEventListener("mousemove", move);
+          card.removeEventListener("mouseleave", leave);
         });
       });
-    }, pageRef);
-    return () => ctx.revert();
+    }
+
+    pageRef.current?.addEventListener("pointermove", pointerMove);
+
+    return () => {
+      pageRef.current?.removeEventListener("pointermove", pointerMove);
+      cardCleanup.forEach((cleanup) => cleanup());
+      ctx.revert();
+      if (lenis) {
+        lenis.off("scroll", ScrollTrigger.update);
+        if (rafTicker) gsap.ticker.remove(rafTicker);
+        lenis.destroy();
+      }
+      ScrollTrigger.refresh();
+    };
   }, []);
 
   const handleSubmit = (event) => {
@@ -231,9 +333,52 @@ function App() {
     if (Object.keys(nextErrors).length === 0) setSubmitted(true);
   };
 
+  const openPortrait = () => {
+    if (portraitOpen) return;
+    const state = Flip.getState("[data-flip-id='portrait']", { props: "borderRadius,filter" });
+    setPortraitOpen(true);
+    document.body.style.overflow = "hidden";
+    requestAnimationFrame(() => {
+      Flip.from(state, {
+        targets: "[data-flip-id='portrait'].portrait-overlay-image",
+        duration: 0.75,
+        scale: true,
+        ease: "power3.inOut",
+      });
+    });
+  };
+
+  const closePortrait = () => {
+    if (!portraitOpen) return;
+    const state = Flip.getState("[data-flip-id='portrait']", { props: "borderRadius,filter" });
+    setPortraitOpen(false);
+    document.body.style.overflow = "";
+    requestAnimationFrame(() => {
+      Flip.from(state, {
+        targets: "[data-flip-id='portrait'].hero-portrait-image",
+        duration: 0.65,
+        scale: true,
+        ease: "power3.inOut",
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (!portraitOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") closePortrait();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [portraitOpen]);
+
   return (
     <main id="home" className="portfolio-page" ref={pageRef}>
       <div className="scanlines" />
+      <div className="cursor-spotlight" aria-hidden="true" />
+      <div className="ambient-particles" aria-hidden="true">
+        {Array.from({ length: 14 }, (_, index) => <span key={index} />)}
+      </div>
       <Navigation />
 
       <section className="hero-panel" aria-label="Introduction">
@@ -248,11 +393,25 @@ function App() {
           </div>
         </div>
 
-        <div className="portrait-stage" aria-hidden="true">
+        <div className="portrait-stage">
           <div className="portrait-glow" />
           <div className="portrait-ring ring-one" />
           <div className="portrait-ring ring-two" />
-          <img src={heroPortrait} alt="" />
+          <button
+            ref={portraitTriggerRef}
+            className="portrait-trigger"
+            type="button"
+            aria-label="Expand portrait"
+            aria-haspopup="dialog"
+            onClick={openPortrait}
+          >
+            <img
+              className="hero-portrait-image"
+              data-flip-id="portrait"
+              src={heroPortrait}
+              alt="Portrait of Adhik D Shetty"
+            />
+          </button>
           <div className="light-streak streak-one" />
           <div className="light-streak streak-two" />
         </div>
@@ -429,6 +588,24 @@ function App() {
         <strong>I AM MORE THAN <em>WHAT YOU SEE</em></strong>
         <a href="#home" aria-label="Back to top"><ArrowDown size={16} /></a>
       </footer>
+
+      {portraitOpen && (
+        <div className="portrait-overlay" role="dialog" aria-modal="true" aria-label="Expanded portrait">
+          <button className="portrait-backdrop" type="button" aria-label="Close expanded portrait" onClick={closePortrait} />
+          <div className="portrait-overlay-frame">
+            <div className="portrait-overlay-glow" />
+            <img
+              className="portrait-overlay-image"
+              data-flip-id="portrait"
+              src={heroPortrait}
+              alt="Portrait of Adhik D Shetty"
+            />
+          </div>
+          <button className="portrait-close" type="button" aria-label="Close portrait" onClick={closePortrait}>
+            <X size={20} />
+          </button>
+        </div>
+      )}
     </main>
   );
 }
